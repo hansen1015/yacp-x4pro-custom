@@ -1248,6 +1248,7 @@ void setup() {
   }
   const bool settingsLoaded = SETTINGS.loadFromFile();
   applyFixedControls();
+  LOG_INF("CUSTOM", "custom build r2: short=%d double=%d", SETTINGS.shortPwrBtn, SETTINGS.doublePwrBtn);
   const uint8_t initialRefreshAction = CrossPointSettings::defaultRefreshAction();
   if (!settingsLoaded && initialRefreshAction != CrossPointSettings::REFRESH_FULL &&
       !Storage.exists(CrossPointSettings::getFilePath())) {

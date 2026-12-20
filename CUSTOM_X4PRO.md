@@ -14,3 +14,4 @@ Build: `python scripts/build_yacp.py x4pro` (see the upstream docs). Untested on
 ## Notes
 - `scripts/sdk_patches/007-yacp-no-auto-full-refresh.patch` stops the display drivers from promoting paints to full/half flashes on their own (wake, after anti-aliased text, after grayscale). Apply the SDK patches once from a clean `freeink-sdk` checkout; building again on an already patched SDK fails (`git -C freeink-sdk checkout -- .` first).
 - The saved settings file can no longer override the fixed power/Home button mapping.
+- Flashing note: the X4 Pro has two app slots (0x10000 and 0x7F0000). If the device keeps booting an older firmware, erase the boot marker so it boots the first slot: `esptool erase-region 0xe000 0x2000`, then `write-flash 0x10000 <bin>`.

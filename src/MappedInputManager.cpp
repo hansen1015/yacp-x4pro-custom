@@ -4,6 +4,7 @@
 #include <FreeInkUICore.h>
 #include <GfxRenderer.h>
 #include <HalHaptics.h>
+#include <Logging.h>
 
 #include <algorithm>
 #include <cstdlib>
@@ -51,6 +52,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
   if (BoardConfig::isX4Pro()) {
     if (gpio.wasPressed(HalGPIO::BTN_UP)) lightRequest = 1;
     if (gpio.wasPressed(HalGPIO::BTN_DOWN)) lightRequest = -1;
+    if (lightRequest != 0) LOG_INF("CUSTOM", "side button light request %d", lightRequest);
   }
 #endif
   if (gpio.hasHomeKey()) {
@@ -64,6 +66,7 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, true, SETTINGS.hapticIntensity);
     }
   }
+  if (homeAction != HomeButtonAction::Ignore) LOG_INF("CUSTOM", "home action %d", static_cast<int>(homeAction));
   powerSleepFrame = false;
   powerSingleClickFrame = false;
   const bool classifyPower =
