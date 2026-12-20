@@ -10,3 +10,7 @@ A fork of [Sichroteph/YACP](https://github.com/Sichroteph/YACP) at v2.1.0-yacp.1
   - Home tap: home / back. Home double tap: reader menu. Home long press: manual full refresh.
 
 Build: `python scripts/build_yacp.py x4pro` (see the upstream docs). Untested on hardware beyond compiling.
+
+## Notes
+- `scripts/sdk_patches/007-yacp-no-auto-full-refresh.patch` stops the display drivers from promoting paints to full/half flashes on their own (wake, after anti-aliased text, after grayscale). Apply the SDK patches once from a clean `freeink-sdk` checkout; building again on an already patched SDK fails (`git -C freeink-sdk checkout -- .` first).
+- The saved settings file can no longer override the fixed power/Home button mapping.

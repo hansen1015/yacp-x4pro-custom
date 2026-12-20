@@ -541,6 +541,13 @@ bool CrossPointSettings::fromJson(JsonVariantConst doc) {
     needsResave = true;
   }
 
+  // Fixed button mapping: whatever the saved file says, these are not configurable.
+  s.shortPwrBtn = SLEEP;
+  s.doublePwrBtn = IGNORE;
+  s.homeButtonTapAction = static_cast<uint8_t>(HomeButtonAction::Home);
+  s.homeButtonDoubleTapAction = static_cast<uint8_t>(HomeButtonAction::ReaderMenu);
+  s.homeButtonLongPressAction = static_cast<uint8_t>(HomeButtonAction::Refresh);
+
   if (needsResave) {
     LOG_DBG("CPS", "Resaving settings to update format");
     requestResave();

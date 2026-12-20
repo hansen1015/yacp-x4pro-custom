@@ -1,0 +1,114 @@
+diff --git a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
+--- a/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Ssd1677Driver.cpp
+@@ -849,7 +849,7 @@
+   // Leaving the reader: the first fast B/W screen after a text AA page runs one
+   // clean (Half) refresh, which clears the page's ghost from the new screen.
+   if (mode == RefreshMode::Fast && _textAaRestoreOwed && !_readerRefresh && prev == nullptr &&
+-      (BoardConfig::ACTIVE.board == BoardConfig::Board::XteinkX4Pro || BoardConfig::isX4Classic()))
++      false /* YACP custom: no automatic Half promotion */)
+     mode = RefreshMode::Half;
+   restoreTextAaBaseline(bus, refreshReadsRed(prev, mode));
+   _textAa.invalidate();
+@@ -868,8 +868,7 @@
+   _piccoGrayPending = false;
+   _pendingFrameSync = _cfg.blackPulseClean && async;
+   if (_needsGrayClear) {
+-    if (mode == RefreshMode::Fast) mode = _cfg.halfSeqOverride ? RefreshMode::Half : RefreshMode::Full;
+-    _needsGrayClear = false;
++    _needsGrayClear = false;  // YACP custom: no automatic promotion
+   }
+   // The first paint after boot/wake must be an absolute clean, not a partial/DU
+   // refresh: a partial only drives pixels that differ from the RED "old" plane, so
+@@ -892,17 +891,14 @@
+     // whether the rails drop afterwards, and a caller that powers down on every
+     // refresh (CrossPoint's sunlight fading fix) would otherwise never reach this
+     // one-shot at all, leaving the sleep screen on the glass after every wake.
+-    if (mode == RefreshMode::Fast) {
+-      mode = (_cfg.halfSeqOverride != 0 || _cfg.initialHalfRefresh) ? RefreshMode::Half : RefreshMode::Full;
+-    }
+-    _needsInitialFull = false;
++    _needsInitialFull = false;  // YACP custom: no automatic promotion
+   } else if (!turnOff && !_isScreenOn && _cfg.fullSeqOverride == 0) {
+     // X4-class cold start: panel asleep -> a (warmed) HALF full-clear. Override
+     // boards skip this — their fast sequence self-powers, so _isScreenOn is false
+     // every page and forcing HALF would make every page a slow full-waveform flash.
+     // A turnOff caller powers the panel down itself after every refresh, so
+     // !_isScreenOn carries no cold-start signal there either; leave it gated.
+-    mode = RefreshMode::Half;
++    // YACP custom: no automatic cold-start promotion.
+   }
+ 
+   // Leaving grayscale content without the firmware's cleanup: stock parity — the
+@@ -912,10 +908,7 @@
+   // (absolute waveform, both planes rewritten below), which is also how stock
+   // erases AA residue (its periodic 0xD7 promote).
+   if (_inGrayscaleMode) {
+-    _inGrayscaleMode = false;
+-    if (mode == RefreshMode::Fast) {
+-      mode = RefreshMode::Half;
+-    }
++    _inGrayscaleMode = false;  // YACP custom: no automatic promotion
+   }
+ 
+   setRamArea(bus, 0, 0, _w, _h);
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8179Driver.cpp
+@@ -247,7 +247,7 @@
+ void Uc8179Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+   // Leaving the reader: the first fast B/W screen after a text AA page runs one
+   // clean (Half) refresh, which clears the page's ghost from the new screen.
+-  if (mode == RefreshMode::Fast && _textAaRestoreOwed && !_readerRefresh) mode = RefreshMode::Half;
++  // YACP custom: no automatic Half promotion after text AA; refreshes are manual only.
+   restoreTextAaBaseline(bus, mode == RefreshMode::Fast);
+   // CrossPoint's whole-plane text-AA path calls ordinary displayBuffer(FAST)
+   // for its B/W base. After an AA page, route that base through stock's
+@@ -383,7 +383,7 @@
+ bool Uc8179Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+   // Leaving the reader: the first fast B/W screen after a text AA page runs one
+   // clean (Half) refresh, which clears the page's ghost from the new screen.
+-  if (mode == RefreshMode::Fast && _textAaRestoreOwed && !_readerRefresh) mode = RefreshMode::Half;
++  // YACP custom: no automatic Half promotion after text AA; refreshes are manual only.
+   restoreTextAaBaseline(bus, mode == RefreshMode::Fast);
+   _textAa.invalidate();
+   const bool paintDestination = _directGrayOnPanel;
+@@ -421,7 +421,7 @@
+   // Half is the explicit strong scrub. Post-AA Fast paints are intercepted by
+   // display() and use stock's non-flashing XTF_PRE_BW_MID transition instead.
+   const bool scrub = (mode == RefreshMode::Half);
+-  const bool fast = (mode == RefreshMode::Fast) && !scrub && !_needFullClear && _oldPlaneValid;
++  const bool fast = (mode == RefreshMode::Fast) && !scrub;  // YACP custom: never auto-promote to a full flash
+ 
+   if (paintDestination) {
+     streamPlane(bus, CMD_DTM1, fb, true);
+diff --git a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
+--- a/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
++++ b/libs/display/FreeInkDisplay/src/driver/Uc8279X4Driver.cpp
+@@ -325,7 +325,7 @@
+ void Uc8279X4Driver::display(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+   // Leaving the reader: the first fast B/W screen after a text AA page runs one
+   // clean (Half) refresh, which clears the page's ghost from the new screen.
+-  if (mode == RefreshMode::Fast && _textAa.onPanel() && !_readerRefresh) mode = RefreshMode::Half;
++  // YACP custom: no automatic Half promotion after text AA; refreshes are manual only.
+   // CrossPoint's AA path draws its B/W base with an ordinary Fast paint. Right
+   // after an AA page, route that base through stock's non-flashing prev->current
+   // transition instead of a plain DU — this keeps the gray edge charge in check
+@@ -413,7 +413,7 @@
+ bool Uc8279X4Driver::displayStart(EpdBus& bus, const uint8_t* fb, const uint8_t* prev, RefreshMode mode, bool turnOff) {
+   // Leaving the reader: the first fast B/W screen after a text AA page runs one
+   // clean (Half) refresh, which clears the page's ghost from the new screen.
+-  if (mode == RefreshMode::Fast && _textAa.onPanel() && !_readerRefresh) mode = RefreshMode::Half;
++  // YACP custom: no automatic Half promotion after text AA; refreshes are manual only.
+   _textAa.invalidate();
+   const bool paintDestination = _directGrayOnPanel;
+   _directGrayOnPanel = false;
+@@ -443,7 +443,7 @@
+   // Half is CrossPoint's periodic ghost-cleanup (every getRefreshFrequency()
+   // pages) AND the manual force-refresh; it MUST scrub, exactly like UC8179.
+   const bool scrub = (mode == RefreshMode::Half);
+-  const bool fast = (mode == RefreshMode::Fast) && !_needFullClear && _oldPlaneValid;
++  const bool fast = (mode == RefreshMode::Fast);  // YACP custom: never auto-promote to a full flash
+   YACP_WAKE_TRACE("uc8279.bw.route", static_cast<int>(mode), fast ? 0 : (scrub ? 1 : 2),
+                   (_oldPlaneValid ? 1 : 0) | (_needFullClear ? 2 : 0) | (_redriveAfterGray ? 4 : 0));
+ 

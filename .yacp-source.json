@@ -6,7 +6,8 @@
   "sdk_patches": [
     "001-rtc-write-verification.patch",
     "004-bq27220-current.patch",
-    "006-yacp-display-2.1rc.patch"
+    "006-yacp-display-2.1rc.patch",
+    "007-yacp-no-auto-full-refresh.patch"
   ],
   "hardware": {
     "tiny": [
