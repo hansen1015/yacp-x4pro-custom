@@ -2,12 +2,25 @@
 #include <HalGPIO.h>
 #include <Logging.h>
 
+#include <atomic>
+
 #include "../../src/util/WakeRefreshTrace.h"
 
 // Global HalDisplay instance
 HalDisplay display;
 
 #define SD_SPI_MISO 7
+
+namespace {
+// Full/half refreshes only run when armed (manual refresh); everything else is forced to FAST.
+std::atomic<bool> g_fullRefreshArmed{false};
+HalDisplay::RefreshMode resolveMode(HalDisplay::RefreshMode mode) {
+  if (mode == HalDisplay::FAST_REFRESH) return mode;
+  return g_fullRefreshArmed.exchange(false) ? mode : HalDisplay::FAST_REFRESH;
+}
+}  // namespace
+
+void HalDisplay::armFullRefresh() { g_fullRefreshArmed.store(true); }
 
 HalDisplay::HalDisplay() : einkDisplay(EPD_SCLK, EPD_MOSI, EPD_CS, EPD_DC, EPD_RST, EPD_BUSY) {}
 
@@ -36,7 +49,7 @@ void HalDisplay::begin(bool seamless) {
   const auto wakeupReason = gpio.getWakeupReason();
   if (wakeupReason == HalGPIO::WakeupReason::PowerButton || wakeupReason == HalGPIO::WakeupReason::AfterFlash ||
       wakeupReason == HalGPIO::WakeupReason::Other) {
-    einkDisplay.requestResync();
+    // Wake resync (promotes the next paint to FULL) is disabled: refreshes are manual only.
   }
 }
 
@@ -60,6 +73,7 @@ EInkDisplay::RefreshMode convertRefreshMode(HalDisplay::RefreshMode mode) {
 }
 
 void HalDisplay::displayBuffer(HalDisplay::RefreshMode mode, bool turnOffScreen) {
+  mode = resolveMode(mode);
   wake_refresh_trace::event("hal.bw.request", static_cast<int>(mode));
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);
@@ -80,6 +94,7 @@ void HalDisplay::restorePageFromSleepCover(bool turnOffScreen) {
 }
 
 void HalDisplay::displayBufferAsync(HalDisplay::RefreshMode mode) {
+  mode = resolveMode(mode);
   wake_refresh_trace::event("hal.async.request", static_cast<int>(mode));
   if (gpio.deviceIsX3() && mode == RefreshMode::HALF_REFRESH) {
     einkDisplay.requestResync(1);
@@ -111,12 +126,14 @@ uint8_t* HalDisplay::lendFrameBufferStorage(uint32_t* sizeOut) { return einkDisp
 void HalDisplay::returnFrameBufferStorage() { einkDisplay.returnBuildStorage(); }
 
 bool HalDisplay::displayGrayscaleBase(GrayscaleMode mode, RefreshMode fallback, bool turnOffScreen) {
+  fallback = resolveMode(fallback);
   wake_refresh_trace::event("hal.gray_mode.request", static_cast<int>(fallback), static_cast<int>(mode));
   if (gpio.deviceIsX3() && fallback == HALF_REFRESH) einkDisplay.requestResync();
   return einkDisplay.displayGrayscaleBase(mode, static_cast<EInkDisplay::RefreshMode>(fallback), turnOffScreen);
 }
 
 void HalDisplay::displayGrayscaleBase(RefreshMode fallback, bool turnOffScreen) {
+  fallback = resolveMode(fallback);
   wake_refresh_trace::event("hal.gray_base.request", static_cast<int>(fallback));
   // X3: a HALF fallback means the caller wants a clean base (e.g. the sleep
   // cover, a full-screen swap from arbitrary prior content). Without this, the

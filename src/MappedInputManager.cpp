@@ -45,12 +45,19 @@ void MappedInputManager::update(const bool deferHomeButtonAction) const {
       SETTINGS.vibration == CrossPointSettings::VIBRATION_TOUCH_PAGE && gpio.wasCapacitivePagePressed();
   HalHaptics::feedback(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, pagePressed, SETTINGS.hapticIntensity);
   homeAction = HomeButtonAction::Ignore;
+#if FREEINK_DEVICE_X4PRO
+  // Side Up = light on, Side Down = light off (fixed). Raw presses, not the chord filter.
+  lightRequest = 0;
+  if (BoardConfig::isX4Pro()) {
+    if (gpio.wasPressed(HalGPIO::BTN_UP)) lightRequest = 1;
+    if (gpio.wasPressed(HalGPIO::BTN_DOWN)) lightRequest = -1;
+  }
+#endif
   if (gpio.hasHomeKey()) {
     homeAction = homeButtonInput.update(millis(), gpio.wasHomeKeyTapped(), gpio.wasHomeKeyLongPressed(),
                                         wasSwipe() != SwipeDir::None, gpio.wasHomeKeyPressed(),
-                                        static_cast<HomeButtonAction>(SETTINGS.homeButtonTapAction),
-                                        static_cast<HomeButtonAction>(SETTINGS.homeButtonDoubleTapAction),
-                                        static_cast<HomeButtonAction>(SETTINGS.homeButtonLongPressAction));
+                                        HomeButtonAction::Home, HomeButtonAction::ReaderMenu,
+                                        HomeButtonAction::Refresh);  // fixed mapping, not configurable
     if (gpio.wasHomeKeyLongPressed() && homeAction != HomeButtonAction::Ignore) {
       HalHaptics::longPress(SETTINGS.vibration != CrossPointSettings::VIBRATION_OFF, SETTINGS.hapticIntensity);
     } else if (homeAction != HomeButtonAction::Ignore) {
@@ -275,9 +282,7 @@ bool MappedInputManager::mapButton(const Button button, bool (HalGPIO::*fn)(uint
     bool matched = fn ? (gpio.*fn)(raw) : raw <= HalGPIO::BTN_POWER && (sampledButtons & (1u << raw));
 #if FREEINK_DEVICE_X4PRO
     if (BoardConfig::isX4Pro() && (raw == HalGPIO::BTN_UP || raw == HalGPIO::BTN_DOWN)) {
-      if (fn == &HalGPIO::isPressed) matched = sideButtonEvents.held & (1u << raw);
-      if (fn == &HalGPIO::wasPressed) matched = sideButtonEvents.pressed & (1u << raw);
-      if (fn == &HalGPIO::wasReleased) matched = sideButtonEvents.released & (1u << raw);
+      matched = false;  // side buttons only control the light; never navigate
     }
 #endif
     if (physicalButtons && matched && raw <= HalGPIO::BTN_POWER) *physicalButtons |= 1u << raw;

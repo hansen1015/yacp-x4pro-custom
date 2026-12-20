@@ -233,13 +233,26 @@ void restartToHomeAfterStorageHandoff() {
   ESP.restart();
 }
 
+// Fixed controls: short power press sleeps, no power double-click (not configurable).
+void applyFixedControls() {
+  SETTINGS.shortPwrBtn = CrossPointSettings::SLEEP;
+  SETTINGS.doublePwrBtn = CrossPointSettings::IGNORE;
+}
+
+void setFrontlightQuiet(bool lightOn) {
+  if (!Frontlight.present() || Frontlight.isOn() == lightOn) return;
+  Frontlight.setOn(lightOn);
+  SETTINGS.frontlightOn = lightOn ? 1 : 0;
+  SETTINGS.saveToFile();
+}
+
 void toggleFrontlight() {
   if (!Frontlight.present()) return;
   const bool lightOn = !Frontlight.isOn();
   Frontlight.setOn(lightOn);
   SETTINGS.frontlightOn = lightOn ? 1 : 0;
   SETTINGS.saveToFile();
-  activityManager.notifyFrontlightChanged();
+  // No screen refresh when the light changes; the status icon updates on the next redraw.
   LOG_INF("LIGHT", "Frontlight toggled %s", lightOn ? "on" : "off");
 }
 
@@ -271,7 +284,10 @@ void handleSlideSwitch() {
       if (!Frontlight.present() || (Frontlight.isOn() == on && (SETTINGS.frontlightOn != 0) == on)) return;
       Frontlight.setOn(on);
       SETTINGS.frontlightOn = on ? 1 : 0;
-      break;
+      // Light only: save, but do not refresh the screen.
+      SETTINGS.saveToFile();
+      LOG_INF("SWITCH", "Slide switch light %s", on ? "on" : "off");
+      return;
   }
   SETTINGS.saveToFile();
   activityManager.requestUpdate();
@@ -1231,6 +1247,7 @@ void setup() {
     SETTINGS.readerMenuStyle = CrossPointSettings::READER_MENU_TOOLBAR;
   }
   const bool settingsLoaded = SETTINGS.loadFromFile();
+  applyFixedControls();
   const uint8_t initialRefreshAction = CrossPointSettings::defaultRefreshAction();
   if (!settingsLoaded && initialRefreshAction != CrossPointSettings::REFRESH_FULL &&
       !Storage.exists(CrossPointSettings::getFilePath())) {
@@ -1869,10 +1886,15 @@ void loop() {
   ) {
     toggleFrontlight();
   }
+  if (mappedInputManager.lightRequest != 0) {
+    setFrontlightQuiet(mappedInputManager.lightRequest > 0);
+    mappedInputManager.lightRequest = 0;
+  }
   if (mappedInputManager.homeButtonAction() == HomeButtonAction::Refresh ||
       (SETTINGS.shortPwrBtn == CrossPointSettings::SHORT_PWRBTN::FORCE_REFRESH &&
        mappedInputManager.wasPowerSingleClick())) {
     LOG_DBG("MAIN", "Manual screen refresh triggered");
+    HalDisplay::armFullRefresh();
     if (!activityManager.handleForcedRefresh()) {
       RenderLock lock;
       renderer.displayBuffer(HalDisplay::HALF_REFRESH);

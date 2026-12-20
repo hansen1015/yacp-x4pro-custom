@@ -496,6 +496,12 @@ inline bool isHiddenOnDevice(const SettingInfo& s) {
     // power click (other touch boards) cover these shortcuts.
     case StrId::STR_LONG_PRESS_MENU:
       return BoardConfig::hasTouch();
+    // Fixed button mapping: not configurable.
+    case StrId::STR_SHORT_PWR_BTN:
+    case StrId::STR_POWER_DOUBLE_CLICK:
+    case StrId::STR_SIDE_BTN_LAYOUT:
+    case StrId::STR_SIDE_BTN_FOLLOW_ORIENTATION:
+      return true;
     default:
       return false;
   }

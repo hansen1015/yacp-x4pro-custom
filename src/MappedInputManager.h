@@ -222,6 +222,9 @@ class MappedInputManager {
   mutable bool powerSleepFrame = false;
   mutable bool deferredPowerSleepFrame = false;
   mutable HomeButtonAction homeAction = HomeButtonAction::Ignore;
+ public:
+  mutable int lightRequest = 0;  // +1 light on, -1 light off, 0 none (X4 Pro side buttons)
+ private:
   mutable HomeButtonAction deferredHomeAction = HomeButtonAction::Ignore;
   mutable bool touchHeldOverrideValid = false;
   mutable unsigned long touchHeldOverrideMs = 0;
