@@ -5,20 +5,20 @@ only**. It aims for longer reading time per charge, no unwanted screen flashes a
 
 ## What is different from YACP
 
-| Change | What it does | Published here |
-| --- | --- | --- |
-| **CPU sleep between page turns** | With the light off and a book open, the CPU sleeps and wakes on a button or touch. | Not yet |
-| **Screen power-off** | On UC8279 panels, the panel supply switches off after 10 seconds on the same page. | Not yet |
-| **New sleep screen** | A large cover with reading time, time left, progress, speed, estimated finish date and a charge forecast. | Not yet |
-| **Performance log** | Writes battery level, page-turn times and CPU sleep to a CSV file on the SD card. It records no book names. | Not yet |
-| **Compiler tuning** | Builds letter drawing with `-O3` and the chapter parser with `-O2`. In emulator tests they ran 15% and 25% fewer instructions. | Not yet |
-| **No automatic full refresh** | Menus, images, sleep and wake no longer flash the screen. You start a full refresh yourself. | Yes |
-| **No refresh when the light changes** | Switching the light on or off leaves the page alone. | Yes |
-| **Fixed buttons** | See the table below. They cannot be changed in the settings. | Yes |
-| **Faster gray pass** | Runs the UC8279 smooth-text pass at a faster setting. | Yes |
+| Change | What it does |
+| --- | --- |
+| **CPU sleep between page turns** | With the light off and a book open, the CPU sleeps and wakes on a button or touch. |
+| **Screen power-off** | On UC8279 panels, the panel supply switches off after 10 seconds on the same page. |
+| **New sleep screen** | A large cover with reading time, time left, progress, speed, estimated finish date and a charge forecast. |
+| **Performance log** | Writes battery level, page-turn times and CPU sleep to a CSV file on the SD card. It records no book names. |
+| **Compiler tuning** | Builds letter drawing with `-O3` and the chapter parser with `-O2`. In emulator tests they ran 15% and 25% fewer instructions. |
+| **No automatic full refresh** | Menus, images, sleep and wake no longer flash the screen. You start a full refresh yourself. |
+| **No refresh when the light changes** | Switching the light on or off leaves the page alone. |
+| **Fixed buttons** | See the table below. They cannot be changed in the settings. |
+| **Faster gray pass** | Runs the UC8279 smooth-text pass at a faster setting. |
 
-"Yes" means it is in the current release (build 10419). "Not yet" means it is only in the author's test build (10429), not in this source or
-[release](https://github.com/hansen1015/yacp-x4pro-custom/releases/latest).
+All of these are in the current [release](https://github.com/hansen1015/yacp-x4pro-custom/releases/latest), build 10429.
+The performance log stays on the SD card; the reader does not send it anywhere.
 
 ### Buttons
 
@@ -58,6 +58,9 @@ Only for the Xteink X4 Pro. If it already runs YACP:
 1. Copy the `.bin` from the [release page](https://github.com/hansen1015/yacp-x4pro-custom/releases/latest) to the SD card.
 2. Open **Settings > SD Card Firmware Update**, choose the file and confirm.
 3. Do not turn the reader off during the update.
+
+If page turns become slow or a press is missed, put an empty file named `yacp-no-light-sleep.txt` in the main folder of
+the SD card and restart. That turns the CPU sleep off.
 
 Keep a copy of your current firmware so you can go back. Build and technical notes are in
 [CUSTOM_X4PRO.md](CUSTOM_X4PRO.md).
