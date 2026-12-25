@@ -69,6 +69,7 @@
 #include "clippings/ClippingsManager.h"
 #include "components/UITheme.h"
 #include "fontIds.h"
+#include "power/PerfLog.h"
 #include "power/PowerHistory.h"
 #include "sync/SyncEngine.h"
 #include "util/BookCacheUtils.h"
@@ -2053,6 +2054,7 @@ void EpubReaderActivity::toggleAutoPageTurn(const uint8_t selectedPageTurnOption
 
 bool EpubReaderActivity::pageTurn(bool isForwardTurn) {
   if (!section) return false;
+  PerfLog::turnStarted();
   // A "Bluetooth failed" note has been read: the page this turn paints shows the title again.
   bleturner::acknowledgeLinkNote();
   {
@@ -2659,6 +2661,7 @@ void EpubReaderActivity::renderBook() {
     lastRenderCompleteMs = millis();
     markPageRendered();
     PowerHistory::recordReaderPageDisplay();
+    PerfLog::pageShown();
     if (overlay == Overlay::None && footnoteDepth == 0) {
       readingPageShownAt.store(lastRenderCompleteMs, std::memory_order_relaxed);
       readingPagePending.store(true, std::memory_order_release);
@@ -2894,6 +2897,7 @@ void EpubReaderActivity::renderContents(std::unique_ptr<Page> page, const int or
   drawPublisherMarkers();
   renderStatusBar();
   const auto tBwRender = millis();
+  PerfLog::pageDrawn(tBwRender - t0);
 
   if (std::exchange(proMagicWakePending, false) && !pageHasImages && !manualRefreshPending &&
       ReaderUtils::needsPeriodicReinforcement(renderer, pagesUntilFullRefresh)) {

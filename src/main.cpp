@@ -76,11 +76,13 @@
 #include "components/UITheme.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
+#include "power/PerfLog.h"
 #include "power/PowerHistory.h"
 #include "sync/SyncEngine.h"
 #include "util/BootShortcut.h"
 #include "util/ButtonNavigator.h"
 #include "util/PluginEvents.h"
+#include "util/ReadingSleepPolicy.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
 #include "util/Timezones.h"
@@ -830,6 +832,7 @@ void enterDeepSleep(bool fromTimeout = false) {
   PowerHistory::commitBeforeSleep(gpio.isUsbConnectedCached());
 #endif
 
+  PerfLog::writeRow("sleep");
   const bool stateSaved = APP_STATE.saveToFile();
 #if defined(YACP_X3_WAKE_ONLY_TEST)
   bool wakeOnlySaved = false;
@@ -1228,6 +1231,7 @@ void setup() {
                           : reader_refresh::WakeTextPage{};
   APP_STATE.loadFromFile();
   PowerHistory::begin(gpio.isUsbConnected());
+  PerfLog::begin();
   // The early paint already established a monochrome panel baseline. Use it
   // for a differential redraw even if we cannot adopt the cached reader page.
   const bool hasWakeFrame = wakeTextPage.valid || readerWakePreviewDisplayed;
@@ -1729,12 +1733,15 @@ void loop() {
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
+  // Input, rendering or background work; the CPU only halts well after this.
+  static uint32_t lastBusyTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
                          halTiltSensor.hadActivity() || remoteActed;
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep()) {
     lastActivityTime = millis();         // Reset inactivity timer
+    lastBusyTime = lastActivityTime;
     powerManager.setPowerSaving(false);  // Restore normal CPU frequency on user activity
   }
 
@@ -1936,6 +1943,7 @@ void loop() {
   // Time blocked in the activity (e.g. a synchronous download) is not idle
   // time, so it is not counted toward auto-sleep.
   lastActivityTime += activityDuration;
+  if (activityDuration >= reading_sleep::WORK_PASS_MS) lastBusyTime = millis();
 
   const unsigned long loopDuration = millis() - loopStartTime;
   if (loopDuration > maxLoopDuration) {
@@ -1950,10 +1958,44 @@ void loop() {
     RenderLock lock(RenderLock::Mode::Try);
     if (!lock.ownsLock()) {
       // Let rendering advance without treating lock contention as idle.
+      lastBusyTime = millis();
       delay(10);
       return;
     }
     skipLoopDelay = activityManager.skipLoopDelay();
+    if (skipLoopDelay) lastBusyTime = millis();
+
+#if FREEINK_DEVICE_X4PRO && !defined(SIMULATOR)
+    // Between page turns, halt the CPU instead of polling. Under the render lock,
+    // so no task can be mid-transfer on the display or SD bus.
+    reading_sleep::Conditions conditions;
+    conditions.readerShown = activityManager.isForegroundReader();
+    conditions.frontlightOn = Frontlight.isOn();
+    conditions.usbPresent = gpio.isUsbConnectedCached() || logSerial.isPlugged();
+    conditions.radioOn = WiFi.getMode() != WIFI_MODE_NULL || pageturner::holdsCpu.load();
+    conditions.motionSensorPolled = SETTINGS.tiltPageTurn != 0 && halTiltSensor.isAvailable();
+    conditions.inputPending = wakePowerReleasePending || gpio.inputNeedsPolling();
+    const uint32_t now = millis();
+    PerfLog::tick(now, conditions.frontlightOn, conditions.usbPresent);
+    if (!conditions.inputPending && now - lastBusyTime >= reading_sleep::SETTLE_MS && PerfLog::rowDue(now)) {
+      PerfLog::writeRow("tick");
+    }
+    const uint32_t sliceMs =
+        reading_sleep::sliceMs(conditions, now, lastBusyTime, now - lastActivityTime, sleepTimeoutMs);
+    if (sliceMs > 0 && PerfLog::lightSleepAllowed()) {
+      if (reading_sleep::panelMayPowerOff(now, lastBusyTime)) display.controllerIdle();
+      powerManager.setPowerSaving(true);
+      const uint32_t haltedAt = millis();
+      const bool slept = powerManager.lightSleepUntilInput(gpio, sliceMs);
+      const uint32_t haltedMs = millis() - haltedAt;
+      PerfLog::noteSleep(slept, haltedMs, sliceMs);
+      if (slept) {
+        // A line that keeps re-asserting must not turn this into a busy loop.
+        if (haltedMs < 10) delay(10);
+        return;
+      }
+    }
+#endif
   }
 
   // Add delay at the end of the loop to prevent tight spinning

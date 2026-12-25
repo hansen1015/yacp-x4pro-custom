@@ -40,6 +40,11 @@ class HalPowerManager {
   // Control CPU frequency for power saving
   void setPowerSaving(bool enabled);
 
+  // Halt both cores for up to maxMs, keeping RAM, or until a button or touch.
+  // False when it did not sleep; the caller then delays as usual. The caller must
+  // hold the render lock and have checked that no radio, PWM or USB is in use.
+  bool lightSleepUntilInput(const HalGPIO& gpio, uint32_t maxMs) const;
+
   // Setup wake up GPIO and enter deep sleep
   // Should be called inside main loop() to handle the currentLockMode
   void startDeepSleep(HalGPIO& gpio, bool wakeOnHeldButton = false) const;

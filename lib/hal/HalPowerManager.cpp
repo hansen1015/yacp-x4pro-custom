@@ -3,6 +3,7 @@
 #include <BoardConfig.h>
 #include <Logging.h>
 #include <PowerManager.h>
+#include <driver/gpio.h>
 #include <WiFi.h>
 #include <esp_sleep.h>
 #include <esp_system.h>
@@ -80,6 +81,30 @@ void HalPowerManager::setPowerSaving(bool enabled) {
 
   // Otherwise, no change needed
   xSemaphoreGive(modeMutex);
+}
+
+bool HalPowerManager::lightSleepUntilInput(const HalGPIO& gpio, const uint32_t maxMs) const {
+  int8_t pins[HalGPIO::MAX_WAKE_PINS];
+  const uint8_t count = gpio.lightSleepWakePins(pins);
+  if (count == 0 || maxMs == 0) return false;
+
+  // A level wake, unlike an edge, cannot be missed if the press lands between
+  // the caller's check and the actual halt.
+  bool armed = esp_sleep_enable_timer_wakeup(static_cast<uint64_t>(maxMs) * 1000ULL) == ESP_OK &&
+               esp_sleep_enable_gpio_wakeup() == ESP_OK;
+  for (uint8_t i = 0; i < count; ++i) {
+    armed = gpio_wakeup_enable(static_cast<gpio_num_t>(pins[i]), GPIO_INTR_LOW_LEVEL) == ESP_OK && armed;
+  }
+  const bool slept = armed && esp_light_sleep_start() == ESP_OK;
+  for (uint8_t i = 0; i < count; ++i) {
+    const auto pin = static_cast<gpio_num_t>(pins[i]);
+    gpio_wakeup_disable(pin);
+    // gpio_wakeup_disable() keeps the LOW_LEVEL type, which would storm if a
+    // later pinMode() enabled the interrupt while the button is held.
+    gpio_set_intr_type(pin, GPIO_INTR_DISABLE);
+  }
+  esp_sleep_disable_wakeup_source(ESP_SLEEP_WAKEUP_ALL);
+  return slept;
 }
 
 void HalPowerManager::startDeepSleep(HalGPIO& gpio, const bool wakeOnHeldButton) const {

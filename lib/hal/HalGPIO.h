@@ -112,6 +112,13 @@ class HalGPIO {
   // without going through the debounced state.
   // Cheap enough to call every few ms.
   bool rawInputActive();
+  // GPIOs that go LOW on any user input, for waking from light sleep. Returns 0
+  // when some input could not wake the device (ADC ladder, expander buttons, a
+  // touch controller without a level-hold INT); the caller must then keep polling.
+  static constexpr uint8_t MAX_WAKE_PINS = 8;
+  uint8_t lightSleepWakePins(int8_t (&pins)[MAX_WAKE_PINS]) const;
+  // True while an input is being debounced or held, or a wake pin is already low.
+  bool inputNeedsPolling();
   // Physical ladder keys for C3 boot chords; no debounce or user remapping.
   // Boards without this ladder return zero. Called only during startup.
   uint8_t samplePhysicalLadderButtons();

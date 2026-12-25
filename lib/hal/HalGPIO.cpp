@@ -231,6 +231,32 @@ bool HalGPIO::rawInputActive() {
   return inputMgr.isAdcLadderPhysicallyPressed();
 }
 
+uint8_t HalGPIO::lightSleepWakePins(int8_t (&pins)[MAX_WAKE_PINS]) const {
+  const auto& input = BoardConfig::ACTIVE.input;
+  if (BoardConfig::ACTIVE.inputStyle != BoardConfig::InputStyle::DigitalButtons || InputManager::hasButtonHook() ||
+      input.power < 0 || input.powerActiveHigh) {
+    return 0;
+  }
+  uint8_t count = 0;
+  if (inputMgr.hasTouch()) {
+    const int8_t irq = inputMgr.touchWakeIrqPin();
+    if (irq < 0 || !inputMgr.touchWakeIrqActiveLow()) return 0;
+    pins[count++] = irq;
+  }
+  for (const int8_t pin : {input.power, input.back, input.confirm, input.left, input.right, input.up, input.down}) {
+    if (pin >= 0) pins[count++] = pin;
+  }
+  return count;
+}
+
+bool HalGPIO::inputNeedsPolling() {
+  if (rawInputActive() || inputMgr.isDebouncePending() || inputMgr.isTouchPressed() || inputMgr.isHomeKeyDown()) {
+    return true;
+  }
+  const int8_t irq = inputMgr.touchWakeIrqPin();
+  return irq >= 0 && digitalRead(irq) == LOW;
+}
+
 uint8_t HalGPIO::samplePhysicalLadderButtons() {
   InputManager::ButtonAdcSample first{}, second{};
   inputMgr.readButtonAdc(first, second);
