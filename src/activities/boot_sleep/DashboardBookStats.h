@@ -16,6 +16,8 @@ struct BookMetrics {
   ReadingStatsDate finishDate;
 };
 
+// Day counts are inclusive: reading started yesterday and checked today is 2 days, so the
+// daily average divides by the calendar days the book has actually been read across.
 inline BookMetrics bookMetrics(const BookReadingStats& stats, const int progress, const ReadingStatsDateTime* today) {
   BookMetrics result;
   const bool hasToday = today && today->isValid();
@@ -23,7 +25,7 @@ inline BookMetrics bookMetrics(const BookReadingStats& stats, const int progress
                                                                      : (hasToday ? today->date : ReadingStatsDate{});
   result.hasDaySpan = stats.startDate.isValid() && end.isValid();
   if (result.hasDaySpan) {
-    result.elapsedDays = readingSpanDaysElapsed(stats.startDate, end);
+    result.elapsedDays = readingSpanDaysInclusive(stats.startDate, end);
     result.dailySeconds = stats.totalReadingSeconds / std::max<uint16_t>(1, result.elapsedDays);
   }
   if (stats.totalReadingSeconds > 60) {
@@ -41,7 +43,7 @@ inline BookMetrics bookMetrics(const BookReadingStats& stats, const int progress
     auto finish = *today;
     uint32_t seconds = result.remainingSeconds;
     if (stats.startDate.isValid() && stats.totalReadingSeconds > 0) {
-      const uint16_t days = std::max<uint16_t>(1, readingSpanDaysElapsed(stats.startDate, today->date));
+      const uint16_t days = std::max<uint16_t>(1, readingSpanDaysInclusive(stats.startDate, today->date));
       const uint64_t calendarSeconds =
           (uint64_t(seconds) * days * 86400ULL + stats.totalReadingSeconds / 2ULL) / stats.totalReadingSeconds;
       if (calendarSeconds > 0) seconds = static_cast<uint32_t>(std::min<uint64_t>(calendarSeconds, UINT32_MAX));

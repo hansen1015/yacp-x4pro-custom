@@ -22,6 +22,8 @@
 #include <PNGdec.h>
 #include <Xtc.h>
 
+#include <HalPowerManager.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -1207,14 +1209,34 @@ void SleepActivity::renderDashboardSleepScreen() const {
   const auto& path = APP_STATE.openEpubPath;
   if (path.empty()) return renderDefaultSleepScreen();
 
-  constexpr int coverHeight = 160;
+  // CrossInk-style layout: large cover on the left, a column of right-aligned
+  // stats beside it, title/chapter underneath and lifetime totals as a footer.
+  const int width = renderer.getScreenWidth();
+  const int height = renderer.getScreenHeight();
+  constexpr int inset = 20;
+  constexpr int topPad = 40;
+  constexpr int gap = 15;
+  constexpr int titleTopGap = 28;
+  constexpr int textGap = 8;
+  constexpr int footerBottomGap = 57;
+  const int statsW = width >= 560 ? 120 : 105;
+  const int contentW = width - 2 * inset;
+  const int lineH12 = renderer.getLineHeight(UI_12_FONT_ID);
+  const int lineH10 = renderer.getLineHeight(UI_10_FONT_ID);
+  const int footerH = lineH12 + 1 + 2 * lineH10;
+  const int footerY = height - footerBottomGap - footerH;
+  const int textBottom = footerY - textGap;
+  const int textH = 4 * lineH12 + titleTopGap + textGap;
+  const int coverAreaW = std::max(0, contentW - statsW - gap);
+  const int blockH = std::max(0, std::min(coverAreaW * 3 / 2, textBottom - topPad - textH));
+  const int coverHeight = std::max(1, blockH);
+
   std::string title;
   std::string chapter;
   std::string coverPath;
   std::string cachePath;
   int progress = -1;
   if (FsHelpers::hasReflowableBookExtension(path)) {
-    // The metadata object lives only while resolving the book and its cached cover.
     auto epub = makeUniqueNoThrow<Epub>(path, "/.crosspoint");
     if (!epub || !epub->load(false, true)) return renderDefaultSleepScreen();
     title = epub->getTitle();
@@ -1249,97 +1271,238 @@ void SleepActivity::renderDashboardSleepScreen() const {
   if (title.empty()) title = path.substr(path.find_last_of('/') + 1);
 
   renderer.clearScreen();
-  constexpr int margin = 24;
-  const int width = renderer.getScreenWidth();
-  const bool x3Stats = gpio.deviceIsX3() && SETTINGS.trackReadingStats != 0;
-  const int contentY = (renderer.getScreenHeight() - (x3Stats ? 448 : 316)) / 2;
-  const int coverWidth = width / 3 - margin;
+
+  // Cover, fitted into the cover area and kept at its aspect ratio.
+  int coverX = inset;
+  int coverW = coverAreaW;
   bool coverDrawn = false;
-  if (!coverPath.empty()) {
+  if (!coverPath.empty() && coverAreaW > 0 && blockH > 0) {
     HalFile file;
     if (Storage.openFileForRead("SLP", coverPath, file)) {
       Bitmap bitmap(file);
-      if (bitmap.parseHeaders() == BmpReaderError::Ok) {
-        coverDrawn = renderer.drawBitmap(bitmap, margin, contentY, coverWidth, coverHeight);
-        if (!coverDrawn) renderer.clearScreen();
+      if (bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() > 0 && bitmap.getHeight() > 0) {
+        const float scale = std::min(static_cast<float>(coverAreaW) / bitmap.getWidth(),
+                                     static_cast<float>(blockH) / bitmap.getHeight());
+        coverW = std::max(1, static_cast<int>(bitmap.getWidth() * scale));
+        const int coverH = std::max(1, static_cast<int>(bitmap.getHeight() * scale));
+        coverX = inset;
+        coverDrawn = renderer.drawBitmap(bitmap, coverX, topPad, coverW, coverH);
+        if (coverDrawn) {
+          renderer.drawRoundedRect(coverX, topPad, coverW, coverH, 1, 8, true);
+        } else {
+          renderer.clearScreen();
+        }
       }
     }
   }
+  if (!coverDrawn) {
+    coverW = coverAreaW;
+    renderer.drawRoundedRect(inset, topPad, coverW, blockH, 1, 8, true);
+  }
 
-  const int x = coverDrawn ? width / 3 + 8 : margin;
-  const int textWidth = width - x - margin;
-  const auto draw = [&](int font, int y, const char* text, EpdFontFamily::Style style = EpdFontFamily::REGULAR) {
-    renderer.drawText(font, x, y, renderer.truncatedText(font, text, textWidth, style).c_str(), true, style);
+  // Stats column (right-aligned value + small label), evenly spread over the cover height.
+  const int statsX = inset + coverW + gap;
+  const int statsRight = width - inset;
+  const int statsBoxW = std::max(0, statsRight - statsX);
+  BookReadingStats stats;
+  const bool tracking = SETTINGS.trackReadingStats != 0;
+  if (tracking) stats = BookReadingStats::load(cachePath);
+  ReadingStatsDateTime today;
+  const bool hasToday = getCurrentLocalReadingStatsDateTime(today);
+
+  struct Row {
+    char value[32];
+    char label[40];
   };
-  draw(UI_12_FONT_ID, contentY, title.c_str(), EpdFontFamily::BOLD);
-  draw(UI_10_FONT_ID, contentY + 32, chapter.c_str());
+  Row rows[8];
+  int rowCount = 0;
+  const auto addRow = [&](const char* value, const char* label) {
+    if (rowCount >= 8) return;
+    snprintf(rows[rowCount].value, sizeof(rows[rowCount].value), "%s", value);
+    snprintf(rows[rowCount].label, sizeof(rows[rowCount].label), "%s", label);
+    rowCount++;
+  };
   char value[32];
+  char label[40];
+  // Durations: "45 m" under an hour, "5.25 h" from one hour up.
+  const auto fmtHM = [](uint32_t seconds, char* out, size_t len) {
+    if (seconds < 60) {
+      snprintf(out, len, "<1 m");
+    } else if (seconds < 3600) {
+      snprintf(out, len, "%u m", static_cast<unsigned>((seconds + 30) / 60));
+    } else {
+      snprintf(out, len, "%.2f h", seconds / 3600.0f);
+    }
+  };
+  const auto metrics = dashboard::bookMetrics(stats, progress, hasToday ? &today : nullptr);
+  uint32_t left = metrics.remainingSeconds;
+  if (tracking) {
+    fmtHM(stats.totalReadingSeconds, value, sizeof(value));
+    addRow(value, "Reading\ntime");
+  }
+  if (!stats.isCompleted && left > 0) {
+    fmtHM(left, value, sizeof(value));
+  } else {
+    snprintf(value, sizeof(value), "-");
+  }
+  addRow(value, tr(STR_TIME_LEFT));
   if (progress >= 0) {
     snprintf(value, sizeof(value), "%d%%", progress);
-    draw(UI_10_FONT_ID, contentY + 66, value);
-    GUI.drawProgressBar(renderer, Rect(x, contentY + 89, textWidth, 7), progress, 100, false);
+  } else {
+    snprintf(value, sizeof(value), "-");
   }
-  if (SETTINGS.trackReadingStats != 0) {
-    const auto stats = BookReadingStats::load(cachePath);
-    draw(UI_10_FONT_ID, contentY + 107, tr(STR_STATS_TIME_LBL));
-    BookReadingStats::formatDuration(stats.totalReadingSeconds, value, sizeof(value));
-    draw(UI_12_FONT_ID, contentY + 128, value);
-    if (!stats.isCompleted && stats.estimatedTimeLeftSeconds > 0) {
-      draw(UI_10_FONT_ID, contentY + 165, tr(STR_TIME_LEFT));
-      BookReadingStats::formatDuration(stats.estimatedTimeLeftSeconds, value, sizeof(value));
-      draw(UI_12_FONT_ID, contentY + 186, value);
-    }
-
-    int globalOffset = 0;
-    if (x3Stats) {
-      ReadingStatsDateTime today;
-      const bool hasToday = getCurrentLocalReadingStatsDateTime(today);
-      const auto metrics = dashboard::bookMetrics(stats, progress, hasToday ? &today : nullptr);
-      // Two compact rows leave the current cover and book summary intact.
-      // Fixed buffers and the small metrics value live only during sleep rendering.
-      const auto cell = [&](int column, int y, const char* label, const char* text) {
-        const int left = column == 0 ? margin : width / 2;
-        const int cellWidth = width / 2 - margin - 8;
-        renderer.drawText(UI_10_FONT_ID, left, y, renderer.truncatedText(UI_10_FONT_ID, label, cellWidth).c_str());
-        renderer.drawText(UI_12_FONT_ID, left, y + 23,
-                          renderer.truncatedText(UI_12_FONT_ID, text, cellWidth, EpdFontFamily::BOLD).c_str(), true,
-                          EpdFontFamily::BOLD);
-      };
-      renderer.drawLine(margin, contentY + 224, width - margin, contentY + 224);
+  addRow(value, tr(STR_STATS_PROGRESS_LBL));
+  if (tracking) {
+    if (hasToday) {
       if (metrics.hasDaySpan) {
-        BookReadingStats::formatDuration(metrics.dailySeconds, value, sizeof(value));
+        fmtHM(metrics.dailySeconds, value, sizeof(value));
       } else {
         snprintf(value, sizeof(value), "-");
       }
-      cell(0, contentY + 238, tr(STR_STATS_DAILY_AVG_LBL), value);
-      snprintf(value, sizeof(value), "%.1f", metrics.pagesPerMinute);
-      cell(1, contentY + 238, tr(STR_STATS_PAGES_PER_MIN), value);
+      addRow(value, tr(STR_STATS_DAILY_AVG_LBL));
+    }
+    // Speed: pages/min when at least one page a minute, otherwise seconds/page.
+    if (metrics.pagesPerMinute >= 1.0f) {
+      snprintf(value, sizeof(value), "%.1f pg/m", metrics.pagesPerMinute);
+    } else if (metrics.pagesPerMinute > 0.0f) {
+      snprintf(value, sizeof(value), "%d s/pg", static_cast<int>(60.0f / metrics.pagesPerMinute + 0.5f));
+    } else {
+      snprintf(value, sizeof(value), "-");
+    }
+    addRow(value, "Speed");
+    if (hasToday) {
       char date[24];
-      char label[64];
       formatReadingStatsShortDate(stats.startDate, date, sizeof(date));
-      snprintf(label, sizeof(label), "%s %s", tr(STR_STATS_STARTED), date);
+      snprintf(label, sizeof(label), "%s\n%s", tr(STR_STATS_STARTED), date);
       if (metrics.hasDaySpan) {
         snprintf(value, sizeof(value), "%u %s", static_cast<unsigned>(metrics.elapsedDays),
                  metrics.elapsedDays == 1 ? tr(STR_STATS_DAY) : tr(STR_STATS_DAYS));
       } else {
         snprintf(value, sizeof(value), "-");
       }
-      cell(0, contentY + 308, label, value);
+      addRow(value, label);
       formatReadingStatsShortDate(metrics.finishDate, value, sizeof(value));
-      cell(1, contentY + 308, stats.isCompleted ? tr(STR_STATS_FINISHED_DATE) : tr(STR_STATS_EST_FINISH_DATE), value);
-      globalOffset = 152;
+      addRow(value, stats.isCompleted ? "Finished\ndate" : "Estimated\nfinish");
+    } else {
+      snprintf(value, sizeof(value), "%u", static_cast<unsigned>(stats.sessionCount));
+      addRow(value, tr(STR_STATS_SESSIONS_LBL));
+      const uint32_t avg = stats.sessionCount > 0 ? stats.totalReadingSeconds / stats.sessionCount : 0;
+      BookReadingStats::formatDuration(avg, value, sizeof(value));
+      addRow(value, tr(STR_STATS_AVG_SESSION_LBL));
     }
-    const auto totals = GlobalReadingStats::load();
-    renderer.drawLine(margin, contentY + 224 + globalOffset, width - margin, contentY + 224 + globalOffset);
-    renderer.drawText(
-        UI_10_FONT_ID, margin, contentY + 240 + globalOffset,
-        renderer.truncatedText(UI_10_FONT_ID, tr(STR_STATS_TOTAL_READING_TIME_LBL), width / 2 - margin - 8).c_str());
-    BookReadingStats::formatDuration(totals.totalReadingSeconds, value, sizeof(value));
-    renderer.drawText(UI_12_FONT_ID, margin, contentY + 263 + globalOffset, value, true, EpdFontFamily::BOLD);
-    renderer.drawText(UI_10_FONT_ID, width / 2, contentY + 240 + globalOffset,
-                      renderer.truncatedText(UI_10_FONT_ID, tr(STR_STATS_COMPLETED_LBL), width / 2 - margin).c_str());
-    snprintf(value, sizeof(value), "%lu", static_cast<unsigned long>(totals.completedBooks));
-    renderer.drawText(UI_12_FONT_ID, width / 2, contentY + 263 + globalOffset, value, true, EpdFontFamily::BOLD);
+  }
+  const int smallH = renderer.getLineHeight(SMALL_FONT_ID);
+  const auto labelLines = [](const char* text) {
+    int n = 1;
+    for (const char* c = text; *c; ++c) n += (*c == '\n');
+    return n;
+  };
+  const auto drawRight = [&](int fontId, int y, const char* text, size_t len, bool bold) {
+    const auto style = bold ? EpdFontFamily::BOLD : EpdFontFamily::REGULAR;
+    const std::string piece(text, len);
+    const auto visible = renderer.truncatedText(fontId, piece.c_str(), statsBoxW, style);
+    const int w = renderer.getTextWidth(fontId, visible.c_str(), style);
+    renderer.drawText(fontId, statsRight - w, y, visible.c_str(), true, style);
+  };
+  int totalRowsH = 0;
+  for (int i = 0; i < rowCount; i++) totalRowsH += lineH12 + 1 + smallH * labelLines(rows[i].label);
+  if (rowCount > 0 && blockH >= totalRowsH) {
+    const int freeH = blockH - totalRowsH;
+    const int gaps = rowCount > 1 ? rowCount - 1 : 1;
+    int used = 0;
+    for (int i = 0; i < rowCount; i++) {
+      const int y = topPad + used + (rowCount > 1 ? (freeH * i) / gaps : freeH / 2);
+      drawRight(UI_12_FONT_ID, y, rows[i].value, strlen(rows[i].value), true);
+      int ly = y + lineH12 + 1;
+      const char* start = rows[i].label;
+      for (const char* c = start;; ++c) {
+        if (*c == '\n' || *c == '\0') {
+          drawRight(SMALL_FONT_ID, ly, start, static_cast<size_t>(c - start), false);
+          ly += smallH;
+          start = c + 1;
+          if (*c == '\0') break;
+        }
+      }
+      used += lineH12 + 1 + smallH * labelLines(rows[i].label);
+    }
+  }
+
+  // Title and chapter / author under the cover.
+  int textY = topPad + blockH + titleTopGap;
+  for (const auto& line : renderer.wrappedText(UI_12_FONT_ID, title.c_str(), contentW, 2, EpdFontFamily::BOLD)) {
+    if (textY + lineH12 > textBottom) break;
+    renderer.drawText(UI_12_FONT_ID, inset, textY, line.c_str(), true, EpdFontFamily::BOLD);
+    textY += lineH12;
+  }
+  if (!chapter.empty()) {
+    textY += textGap;
+    for (const auto& line : renderer.wrappedText(UI_12_FONT_ID, chapter.c_str(), contentW, 2)) {
+      if (textY + lineH12 > textBottom) break;
+      renderer.drawText(UI_12_FONT_ID, inset, textY, line.c_str());
+      textY += lineH12;
+    }
+  }
+
+  // Footer: total reading time | battery and charge prediction | books completed.
+  {
+    const int colW = contentW / 3;
+    const auto column = [&](int index, const char* v, const char* l) {
+      const auto vis = renderer.truncatedText(UI_12_FONT_ID, v, colW, EpdFontFamily::BOLD);
+      const int vw = renderer.getTextWidth(UI_12_FONT_ID, vis.c_str(), EpdFontFamily::BOLD);
+      const int x0 = inset + index * colW;
+      const auto alignX = [&](int w) { return index == 0 ? x0 : (index == 1 ? x0 + (colW - w) / 2 : x0 + colW - w); };
+      renderer.drawText(UI_12_FONT_ID, alignX(vw), footerY, vis.c_str(), true, EpdFontFamily::BOLD);
+      int ly = footerY + lineH12 + 1;
+      const char* start = l;
+      for (const char* c = l;; ++c) {
+        if (*c == '\n' || *c == '\0') {
+          const std::string piece(start, static_cast<size_t>(c - start));
+          const auto lab = renderer.truncatedText(UI_10_FONT_ID, piece.c_str(), colW);
+          renderer.drawText(UI_10_FONT_ID, alignX(renderer.getTextWidth(UI_10_FONT_ID, lab.c_str())), ly, lab.c_str());
+          ly += lineH10;
+          start = c + 1;
+          if (*c == '\0') break;
+        }
+      }
+    };
+    if (tracking) {
+      const auto totals = GlobalReadingStats::load();
+      fmtHM(totals.totalReadingSeconds, value, sizeof(value));
+      column(0, value, "Total\nreading time");
+      snprintf(value, sizeof(value), "%lu", static_cast<unsigned long>(totals.completedBooks));
+      column(2, value, "Books\ncompleted");
+    }
+
+    // Charge prediction from the Autonomy history (battery % vs active use since the last charge).
+    const auto& power = APP_STATE.powerHistory;
+    const int percent = static_cast<int>(std::min<uint16_t>(powerManager.getBatteryPercentage(), 100));
+    snprintf(value, sizeof(value), "%d%%", percent);
+    snprintf(label, sizeof(label), "Battery");
+    if (power.sampleCount >= 2 && power.lastPercent <= 100) {
+      const int drained = static_cast<int>(power.samplePercents[0]) - static_cast<int>(power.lastPercent);
+      const uint32_t activeMin = power.sampleActiveMinutes[power.sampleCount - 1];
+      if (drained >= 5 && activeMin >= 30) {
+        uint32_t elapsedDays = 0;
+        if (hasToday && power.hasCycleStartDay) {
+          const uint32_t todayIdx = readingStatsDayIndex(today.date);
+          if (todayIdx > power.cycleStartDay) elapsedDays = todayIdx - power.cycleStartDay;
+        }
+        if (elapsedDays >= 1) {
+          const float daysLeft = static_cast<float>(percent) * elapsedDays / drained;
+          ReadingStatsDateTime chargeBy = today;
+          addSecondsToReadingStatsDateTime(chargeBy, static_cast<uint32_t>(daysLeft * 86400.0f));
+          char date[24];
+          formatReadingStatsShortDate(chargeBy.date, date, sizeof(date));
+          snprintf(value, sizeof(value), "%d%%  ~%d d", percent, static_cast<int>(daysLeft + 0.5f));
+          snprintf(label, sizeof(label), "Charge by\n%s", date);
+        } else {
+          const float hoursLeft = static_cast<float>(percent) * (activeMin / 60.0f) / drained;
+          snprintf(value, sizeof(value), "%d%%  ~%d h", percent, static_cast<int>(hoursLeft + 0.5f));
+          snprintf(label, sizeof(label), "of reading\nleft");
+        }
+      }
+    }
+    column(1, value, label);
   }
 
   if (SETTINGS.sleepScreenCoverFilter == CrossPointSettings::INVERTED_BLACK_AND_WHITE) renderer.invertScreen();
