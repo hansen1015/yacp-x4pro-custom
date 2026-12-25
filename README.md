@@ -1,3 +1,72 @@
+# YACP custom build for the Xteink X4 Pro
+
+A personal fork of [Sichroteph/YACP](https://github.com/Sichroteph/YACP) (from v2.1.0-yacp.10405) for the **Xteink X4 Pro
+only**. It aims for longer reading time per charge, no unwanted screen flashes and fixed buttons.
+
+## What is different from YACP
+
+| Change | What it does | Published here |
+| --- | --- | --- |
+| **CPU sleep between page turns** | With the light off and a book open, the CPU sleeps and wakes on a button or touch. | Not yet |
+| **Screen power-off** | On UC8279 panels, the panel supply switches off after 10 seconds on the same page. | Not yet |
+| **New sleep screen** | A large cover with reading time, time left, progress, speed, estimated finish date and a charge forecast. | Not yet |
+| **Performance log** | Writes battery level, page-turn times and CPU sleep to a CSV file on the SD card. It records no book names. | Not yet |
+| **Compiler tuning** | Builds letter drawing with `-O3` and the chapter parser with `-O2`. In emulator tests they ran 15% and 25% fewer instructions. | Not yet |
+| **No automatic full refresh** | Menus, images, sleep and wake no longer flash the screen. You start a full refresh yourself. | Yes |
+| **No refresh when the light changes** | Switching the light on or off leaves the page alone. | Yes |
+| **Fixed buttons** | See the table below. They cannot be changed in the settings. | Yes |
+| **Faster gray pass** | Runs the UC8279 smooth-text pass at a faster setting. | Yes |
+
+"Yes" means it is in the current release (build 10419). "Not yet" means it is only in the author's test build (10429), not in this source or
+[release](https://github.com/hansen1015/yacp-x4pro-custom/releases/latest).
+
+### Buttons
+
+| Button | Action |
+| --- | --- |
+| Power, short press | Sleep or wake |
+| Side Up / Side Down | Light on / light off (they no longer turn pages) |
+| Home, tap | Home or back |
+| Home, double tap | Reader menu |
+| Home, long press | Full refresh |
+
+## Measured battery life
+
+From the performance log of one X4 Pro running build 10429 over two days of normal reading:
+
+| | Light off | Light on |
+| --- | ---: | ---: |
+| Reading time logged | 5.7 h | 1.0 h |
+| Battery used | 4.5% | 3.6% |
+| **Projected reading time per charge** | **about 126 h** | **about 27 h** |
+| Time the CPU was asleep | 94.5% | 0% |
+| Average page turn | 1.08 s | 1.05 s |
+
+- **These are projections** from the battery gauge over a small part of one charge, on one device. They are not a full
+  discharge test.
+- **There is no measured "before" figure.** A calculation from datasheet values put light-off reading at about 30 hours
+  without CPU sleep, so the gain is roughly 4x, but that is an estimate.
+- **The CPU does not sleep while the light is on,** because the light needs a clock that stops during sleep. It also
+  stays awake on USB and while Wi-Fi or Bluetooth is on.
+- **Page turns are not faster.** Drawing takes about 0.1 s of each turn; most of the rest is the e-ink screen itself.
+- The log shows no crashes. Two of 40,728 sleep attempts failed, and the reader carried on normally.
+
+## Install
+
+Only for the Xteink X4 Pro. If it already runs YACP:
+
+1. Copy the `.bin` from the [release page](https://github.com/hansen1015/yacp-x4pro-custom/releases/latest) to the SD card.
+2. Open **Settings > SD Card Firmware Update**, choose the file and confirm.
+3. Do not turn the reader off during the update.
+
+Keep a copy of your current firmware so you can go back. Build and technical notes are in
+[CUSTOM_X4PRO.md](CUSTOM_X4PRO.md).
+
+---
+
+**Everything below is the original YACP README.** Its download links lead to the original project, and some defaults and
+button descriptions do not apply to this fork.
+
 <p align="center">
   <img src="docs/images/yacp/logo.png" alt="YACP continuous reading path logo" width="144">
 </p>
